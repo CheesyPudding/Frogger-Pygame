@@ -1,379 +1,426 @@
-"""Started: Nov, 2019
-Last modified: Jan.20, 2020
-First iteration of the pygame project
+"""Pygame endless platformer."""
 
-#THINGS TO WORK ON:
-# - add smoother jump/physics
-# - remove shaking when adding or colliding with a platform
-"""
-
-import pygame
+from pathlib import Path
 import random
 import sys
-from pygame.locals import *
+
+import pygame
+from pygame.locals import K_a, K_d, K_DOWN, K_ESCAPE, K_LEFT, K_RIGHT, K_s
+from pygame.locals import K_UP, K_w, KEYDOWN, KEYUP, QUIT
 
 
-def drawText(text, text_font, surface, x_param, y):
-    textobj = text_font.render(text, 1, (255, 255, 255))
-    textrect = textobj.get_rect()
-    textrect.topleft = (x_param, y)
-    surface.blit(textobj, textrect)
+FPS = 60
+WINDOW_WIDTH = 960
+WINDOW_HEIGHT = 640
+PLAYER_SIZE = 75
+BLOCK_SIZE = 30
+MOVE_SPEED = 4.5
+JUMP_VELOCITY = -8.0
+GRAVITY = 0.55
+FLIGHT_ENERGY_FRAMES = FPS * 2
+FLIGHT_LIFT = 1.0
+MAX_RISE_SPEED = 9.0
+MAX_BLOCK_SPEED = 6.0
+MIN_SPAWN_INTERVAL = 60
+MAX_FALL_SPEED = 14.0
+CONTROLLER_DEADZONE = 0.5
+
+BLACK = (0, 0, 0)
+WHITE = (255, 255, 255)
 
 
-def waitForPlayerToPressKey():
+BASE_DIR = Path(__file__).resolve().parent
+
+
+def load_image(name, size=None):
+    image = pygame.image.load(str(BASE_DIR / name)).convert_alpha()
+    if size is not None:
+        image = pygame.transform.scale(image, size)
+    return image
+
+
+def draw_text(text, font, surface, x, y):
+    text_object = font.render(text, True, WHITE)
+    surface.blit(text_object, (x, y))
+
+
+def wait_for_key():
     while True:
-        for press_event in pygame.event.get():
-            if press_event.type == QUIT:
+        for event in pygame.event.get():
+            if event.type == QUIT:
                 pygame.quit()
                 sys.exit()
-            if press_event.type == KEYDOWN:
-                if press_event.key == K_ESCAPE:  # pressing escape quits
+            if event.type == KEYDOWN:
+                if event.key == K_ESCAPE:
                     pygame.quit()
                     sys.exit()
                 return
+            if event.type == pygame.JOYDEVICEADDED:
+                connect_controller(event.device_index)
+            if event.type == pygame.JOYBUTTONDOWN:
+                return
 
 
-# set up pygame
+controller = None
+
+
+def connect_controller(device_index):
+    global controller
+    if controller is None:
+        controller = pygame.joystick.Joystick(device_index)
+        controller.init()
+
+
 pygame.init()
-mainClock = pygame.time.Clock()
-pygame.display.set_caption('Frogger')
+pygame.joystick.init()
+for device_index in range(pygame.joystick.get_count()):
+    connect_controller(device_index)
+pygame.display.set_caption("Frogger")
 pygame.mouse.set_visible(False)
-
-#
-# INITIAL VARIABLES
-#
-# TIME VARIABLES
-# frames per second
-FPS = 60
-# initialize clock
+window = pygame.display.set_mode((WINDOW_WIDTH, WINDOW_HEIGHT))
 clock = pygame.time.Clock()
 
-# MOVEMENT VARIABLES
-# set up movement variables
-moveLeft = False
-moveRight = False
-moveUp = False
-moveDown = False
-# left/right/up/down speed
-MOVESPEED = 4.5
-# initialize jump time duration
-ACCEL = 0.5
-GRAVITY = 0
-# duration of jump
-JUMPTIME = 65
-jumpTime = JUMPTIME
-
-# SIZE VARIABLES
-PLAYERSIZE = 75
-WINDOWWIDTH = 960
-WINDOWHEIGHT = 640
-
-# COLLISION AND PLATFORM VARIABLES
-# direction of the platforms, 1= up, 2=left, 3=right, 4= up
-gravDirection = random.randint(1, 3)
-
-# PLATFORM DATA VARIABLES
-# platform detection
-platform = False
-# platform speed increase
-BLOCKSPEED = 1
-blockCounter = 0
-speedCounter = 0
-gravCounter = 0
-# amount of time before the next platform spawns (1 = FPS)
-NEWBLOCK = 160
-# amount of time before the next platform speeds up (1 = FPS)
-BLOCKINCREASE = 1000
-BLOCKSIZE = 30
-
-# set up the colors
-BLACK = (0, 0, 0)
-GREEN = (0, 255, 0)
-WHITE = (255, 255, 255)
-
-# VISUAL / AUDIO
-
-# set up sounds
-pygame.mixer.music.load('background.mp3')
-
-# set up images
-background = pygame.image.load('background.jpg')
-platformImage = pygame.image.load('platform.png')
-playerNo = pygame.image.load('Sprite (Neutral).png')
-playerDown = pygame.image.load('Sprite (Down).png')
-playerLR = pygame.image.load('Sprite (Right Left).png')
-playerAirUp = pygame.image.load('Sprite (Down Air).png')
-playerUp = pygame.image.load('Sprite (Up Air).png')
-
-# acale and transfer images to rects
-background = pygame.transform.scale(background, (WINDOWWIDTH * 2, WINDOWHEIGHT * 2))
-platformImage = pygame.transform.scale(platformImage, (BLOCKSIZE * int(4.9), BLOCKSIZE))
-playerNo = pygame.transform.scale(playerNo, (PLAYERSIZE, PLAYERSIZE))
-playerNoL = playerNo
-playerNoR = pygame.transform.flip(playerNoL, True, False)
-playerDown = pygame.transform.scale(playerDown, (PLAYERSIZE, PLAYERSIZE))
-playerDownL = playerDown
-playerDownR = pygame.transform.flip(playerDown, True, False)
-playerLR = pygame.transform.scale(playerLR, (PLAYERSIZE, PLAYERSIZE))
-playerAirUp = pygame.transform.scale(playerAirUp, (PLAYERSIZE, PLAYERSIZE))
-playerAirUpL = playerAirUp
-playerAirUpR = pygame.transform.flip(playerAirUp, True, False)
-playerUp = pygame.transform.scale(playerUp, (PLAYERSIZE, PLAYERSIZE))
-playerUpL = playerUp
-playerUpR = pygame.transform.flip(playerUp, True, False)
-
-# set background and image for player
-backgroundRect = background.get_rect()
-backgroundRect.left = 0
-backgroundRect.top = 0
-playerImage = playerNo
-player = playerNo.get_rect()
-platform = platformImage.get_rect()
-
-# block list
-blocks = []
-# number of blocks initially to begin with
-for x in range(0):
-    blocks.append(platform(WINDOWWIDTH, random.randint(4 * BLOCKSIZE, WINDOWHEIGHT - (3 * BLOCKSIZE)), BLOCKSIZE * 5,
-                           BLOCKSIZE / 2))
-
-# set up the window
-windowSurface = pygame.display.set_mode((WINDOWWIDTH, WINDOWHEIGHT), 0, 32)
-pygame.display.set_caption('Input')
-
-# font
 font = pygame.font.SysFont(None, 48)
-font2 = pygame.font.SysFont(None, 30)
+small_font = pygame.font.SysFont(None, 30)
 
-# show the "Start" screen
-drawText('Frogger', font, windowSurface, (WINDOWWIDTH / 3), (WINDOWHEIGHT / 4))
-drawText('Press a key to start', font, windowSurface, (WINDOWWIDTH / 3) - 30, (WINDOWHEIGHT / 4) + 50)
-drawText('Controls: hold arrow keys or a/s/d/f to move up/down/left/or right', font2, windowSurface, (WINDOWWIDTH / 7),
-         (WINDOWHEIGHT / 2))
-drawText('Objective: endless 2D platformer, try to survive as long as possible', font2, windowSurface,
-         (WINDOWWIDTH / 8), (WINDOWHEIGHT / 2) + 50)
-drawText('by jumping on the platforms that vary in speed and change direction', font2, windowSurface, (WINDOWWIDTH / 8),
-         (WINDOWHEIGHT / 2) + 80)
+pygame.mixer.music.load(str(BASE_DIR / "background.mp3"))
+background = pygame.transform.scale(
+    pygame.image.load(str(BASE_DIR / "background.jpg")).convert(),
+    (WINDOW_WIDTH * 2, WINDOW_HEIGHT * 2),
+)
+platform_image = load_image("platform.png", (BLOCK_SIZE * 4, BLOCK_SIZE))
+player_images = {
+    "neutral_left": load_image("Sprite (Neutral).png", (PLAYER_SIZE, PLAYER_SIZE)),
+    "down_left": load_image("Sprite (Down).png", (PLAYER_SIZE, PLAYER_SIZE)),
+    "left_right": load_image("Sprite (Right Left).png", (PLAYER_SIZE, PLAYER_SIZE)),
+    "air_down_left": load_image("Sprite (Down Air).png", (PLAYER_SIZE, PLAYER_SIZE)),
+    "air_up_left": load_image("Sprite (Up Air).png", (PLAYER_SIZE, PLAYER_SIZE)),
+}
+for name, image in list(player_images.items()):
+    player_images[name + "_flipped"] = pygame.transform.flip(image, True, False)
+
+draw_text("Frogger", font, window, WINDOW_WIDTH // 3, WINDOW_HEIGHT // 4)
+draw_text(
+    "Press a key or controller button to start",
+    font,
+    window,
+    WINDOW_WIDTH // 3 - 30,
+    WINDOW_HEIGHT // 4 + 50,
+)
+draw_text(
+    "Controls: arrows/WASD or controller left stick/D-pad to move",
+    small_font,
+    window,
+    WINDOW_WIDTH // 7,
+    WINDOW_HEIGHT // 2,
+)
+draw_text(
+    "Objective: stay on moving platforms as long as possible",
+    small_font,
+    window,
+    WINDOW_WIDTH // 8,
+    WINDOW_HEIGHT // 2 + 50,
+)
+draw_text(
+    "Hold Up/W or controller A to jump and fly",
+    small_font,
+    window,
+    WINDOW_WIDTH // 8,
+    WINDOW_HEIGHT // 2 + 80,
+)
 pygame.display.update()
-waitForPlayerToPressKey()
+wait_for_key()
 
-# play song
 pygame.mixer.music.play(-1, 0.0)
 
-# define score
 score = 0
-#
-# run the game loop
-#
+top_score = 0
+blocks = []
+block_counter = 0
+speed_counter = 0
+direction_counter = 0
+spawn_interval = 160
+block_speed = 1.0
+direction = 3
+
+vertical_velocity = 0.0
+flight_energy = FLIGHT_ENERGY_FRAMES
+keyboard_pressed = set()
+controller_pressed = set()
+pressed = set()
+
+starting_platform = pygame.Rect(
+    (WINDOW_WIDTH - BLOCK_SIZE * 4) // 2,
+    WINDOW_HEIGHT // 2,
+    BLOCK_SIZE * 4,
+    BLOCK_SIZE,
+)
+blocks.append(starting_platform)
+player_x = starting_platform.left + (starting_platform.width - PLAYER_SIZE) // 2
+player_y = starting_platform.top - PLAYER_SIZE
+supported_platform = starting_platform
+
 while True:
-    # increase score
     score += 1
-    # check for events
+    jump_pressed = False
+
     for event in pygame.event.get():
         if event.type == QUIT:
             pygame.quit()
             sys.exit()
 
-        # moment keyboard variables 
-        if event.type == KEYDOWN:
-            # change the keyboard variables
-            if event.key == K_LEFT or event.key == ord('a'):
-                moveRight = False
-                moveLeft = True
-            if event.key == K_RIGHT or event.key == ord('d'):
-                moveLeft = False
-                moveRight = True
-            if event.key == K_UP or event.key == ord('w'):
-                moveDown = False
-                moveUp = True
-            if event.key == K_DOWN or event.key == ord('s'):
-                moveUp = False
-                moveDown = True
+        if event.type == pygame.JOYDEVICEADDED:
+            connect_controller(event.device_index)
+        if (
+            event.type == pygame.JOYDEVICEREMOVED
+            and controller is not None
+            and event.instance_id == controller.get_instance_id()
+        ):
+            controller.quit()
+            controller = None
+            controller_pressed.clear()
 
-        # non-movement keyboard variables
-        if event.type == KEYUP:
+        if event.type == KEYDOWN:
             if event.key == K_ESCAPE:
                 pygame.quit()
                 sys.exit()
-            if event.key == K_LEFT or event.key == ord('a'):
-                moveLeft = False
-            if event.key == K_RIGHT or event.key == ord('d'):
-                moveRight = False
-            if event.key == K_UP or event.key == ord('w'):
-                moveUp = False
-            if event.key == K_DOWN or event.key == ord('s'):
-                moveDown = False
-            # if event.key == ord('x'):
-            # player.top = random.randint(0, WINDOWHEIGHT - player.height)
-            # player.left = random.randint(0, WINDOWWIDTH - player.width)
+            if event.key in (K_LEFT, ord("a")):
+                keyboard_pressed.add("left")
+            if event.key in (K_RIGHT, ord("d")):
+                keyboard_pressed.add("right")
+            if event.key in (K_UP, ord("w")):
+                keyboard_pressed.add("up")
+                jump_pressed = True
+            if event.key in (K_DOWN, ord("s")):
+                keyboard_pressed.add("down")
 
-    # move down
-    if moveDown:
-        player.top += MOVESPEED
+        if event.type == KEYUP:
+            if event.key in (K_LEFT, ord("a")):
+                keyboard_pressed.discard("left")
+            if event.key in (K_RIGHT, ord("d")):
+                keyboard_pressed.discard("right")
+            if event.key in (K_UP, ord("w")):
+                keyboard_pressed.discard("up")
+            if event.key in (K_DOWN, ord("s")):
+                keyboard_pressed.discard("down")
 
-    # jump duration/action (move up)
-    if moveUp:
-        if jumpTime > 0:
-            GRAVITY += 0.1
-            player.top -= ((2 * MOVESPEED) - GRAVITY)
-            jumpTime -= 1
-            ACCEL = 0.7
-    if jumpTime == 0:
-        GRAVITY = 0
+    previous_controller_pressed = controller_pressed.copy()
+    controller_pressed.clear()
+    if controller is not None:
+        if controller.get_numaxes() >= 2:
+            axis_x = controller.get_axis(0)
+            axis_y = controller.get_axis(1)
+            if axis_x < -CONTROLLER_DEADZONE:
+                controller_pressed.add("left")
+            elif axis_x > CONTROLLER_DEADZONE:
+                controller_pressed.add("right")
+            if axis_y < -CONTROLLER_DEADZONE:
+                controller_pressed.add("up")
+            elif axis_y > CONTROLLER_DEADZONE:
+                controller_pressed.add("down")
 
-    # move left
-    if moveLeft:
-        player.left -= MOVESPEED
+        if controller.get_numhats() > 0:
+            hat_x, hat_y = controller.get_hat(0)
+            if hat_x < 0:
+                controller_pressed.add("left")
+            elif hat_x > 0:
+                controller_pressed.add("right")
+            if hat_y > 0:
+                controller_pressed.add("up")
+            elif hat_y < 0:
+                controller_pressed.add("down")
 
-    # move right
-    if moveRight:
-        player.right += MOVESPEED
+        if controller.get_numbuttons() > 0 and controller.get_button(0):
+            controller_pressed.add("up")
 
-    # gravity check
-    if not platform:
-        player.top += ACCEL
-        ACCEL += 0.2
+    if (
+        "up" in controller_pressed
+        and "up" not in previous_controller_pressed
+    ):
+        jump_pressed = True
+    pressed = keyboard_pressed | controller_pressed
 
-    # add initial starting block
-    if blockCounter == 0:
-        blocks.append(pygame.Rect(0, WINDOWHEIGHT / 2, BLOCKSIZE * 4, BLOCKSIZE / 2))
-        gravDirection = 3
-    # add blocks
-    if gravDirection != 1:
-        blockCounter += 1
+    if "left" in pressed:
+        player_x -= MOVE_SPEED
+    if "right" in pressed:
+        player_x += MOVE_SPEED
+    if "down" in pressed:
+        player_y += MOVE_SPEED
+        supported_platform = None
+        vertical_velocity = max(vertical_velocity, 0.0)
+
+    if jump_pressed and supported_platform is not None:
+        vertical_velocity = JUMP_VELOCITY
+        supported_platform = None
+
+    previous_bottom = player_y + PLAYER_SIZE
+
+    if supported_platform is not None:
+        vertical_velocity = 0.0
     else:
-        blockCounter += 2
+        vertical_velocity += GRAVITY
+        if "up" in pressed and flight_energy > 0:
+            vertical_velocity = max(
+                -MAX_RISE_SPEED,
+                vertical_velocity - FLIGHT_LIFT,
+            )
+            flight_energy -= 1
+        vertical_velocity = min(MAX_FALL_SPEED, vertical_velocity)
 
-    if blockCounter >= NEWBLOCK:
-        # add new block
-        blockCounter = 1
-        if gravDirection == 1:
-            blocks.append(
-                pygame.Rect(random.randint(BLOCKSIZE, WINDOWWIDTH - BLOCKSIZE), 0, BLOCKSIZE * 4, BLOCKSIZE / 2))
-        if gravDirection == 2:
-            blocks.append(
-                pygame.Rect(WINDOWWIDTH, random.randint(4 * BLOCKSIZE, WINDOWHEIGHT - (3 * BLOCKSIZE)), BLOCKSIZE * 4,
-                            BLOCKSIZE / 2))
-        if gravDirection == 3:
-            blocks.append(
-                pygame.Rect(0 - (3 * BLOCKSIZE), random.randint(4 * BLOCKSIZE, WINDOWHEIGHT - (3 * BLOCKSIZE)),
-                            BLOCKSIZE * 4, BLOCKSIZE / 2))
+    player_y += vertical_velocity
 
-    # constantly move the platforms to the up/left/right
+    block_counter += 2 if direction == 1 else 1
+    if block_counter >= spawn_interval:
+        block_counter = 0
+        if direction == 1:
+            block_x = random.randint(BLOCK_SIZE, WINDOW_WIDTH - BLOCK_SIZE * 4)
+            block_y = -BLOCK_SIZE
+        elif direction == 2:
+            block_x = WINDOW_WIDTH
+            block_y = random.randint(BLOCK_SIZE * 4, WINDOW_HEIGHT - BLOCK_SIZE * 3)
+        else:
+            block_x = -BLOCK_SIZE * 4
+            block_y = random.randint(BLOCK_SIZE * 4, WINDOW_HEIGHT - BLOCK_SIZE * 3)
+        blocks.append(
+            pygame.Rect(block_x, block_y, BLOCK_SIZE * 4, BLOCK_SIZE)
+        )
+
     for block in blocks[:]:
-        if gravDirection == 4:
-            block.top -= BLOCKSPEED
-            if block.top <= 0:
-                blocks.remove(block)
-        if gravDirection == 3:
-            block.left += BLOCKSPEED
-            if block.left >= WINDOWWIDTH:
-                blocks.remove(block)
-        if gravDirection == 2:
-            block.left -= BLOCKSPEED
-            if block.right <= 0:
-                blocks.remove(block)
-        if gravDirection == 1:
-            block.top += BLOCKSPEED
-            if block.top >= WINDOWHEIGHT:
-                blocks.remove(block)
+        old_x = block.left
+        old_y = block.top
 
-    # increase block speed and block spawn frequency
-    speedCounter += 1
-    if speedCounter >= BLOCKINCREASE:
-        speedCounter = 0
-        BLOCKSPEED += 0.5
-        NEWBLOCK -= 2
+        if direction == 1:
+            block.top += block_speed
+        elif direction == 2:
+            block.left -= block_speed
+        else:
+            block.left += block_speed
 
-    # change direction of platforms
-    gravCounter += 1
-    if gravCounter >= BLOCKINCREASE / 2:
-        gravDirection = random.randint(1, 3)
-        gravCounter = 0
+        if supported_platform is block:
+            player_x += block.left - old_x
+            player_y += block.top - old_y
 
-    # check if the player has collided with platforms
-    for block in blocks[:]:
-        if player.colliderect(block):
-            GRAVITY = 0
-            # player moving down
-            if moveDown:
-                player.top -= MOVESPEED
-            # player colliding with block bottom
-            if moveUp:
-                if (player.right > block.left) and (player.left < block.right):
-                    # player.top += (2*MOVESPEED)
-                    jumpTime = 0
-            if moveLeft:
-                # player colliding with block bottom
-                if player.bottom > (block.top - GRAVITY):
-                    player.right += MOVESPEED
+        if (
+            (direction == 1 and block.top >= WINDOW_HEIGHT)
+            or (direction == 2 and block.right <= 0)
+            or (direction == 3 and block.left >= WINDOW_WIDTH)
+        ):
+            if supported_platform is block:
+                supported_platform = None
+            blocks.remove(block)
 
-            if moveRight:
-                # player colliding with the block left   
-                if player.bottom > block.top:
-                    player.left -= MOVESPEED
+    speed_counter += 1
+    if speed_counter >= 1000:
+        speed_counter = 0
+        block_speed = min(MAX_BLOCK_SPEED, block_speed + 0.5)
+        spawn_interval = max(MIN_SPAWN_INTERVAL, spawn_interval - 2)
 
-            # when player is on top of a block, allow player to move left/right/up
-            if player.bottom <= (block.top + (2 * ACCEL)):
-                jumpTime = JUMPTIME
-                player.bottom = block.top
-                platform = True
-                ACCEL = 0.7
-                # player moves with the block
-                # player.left -= 2.5*BLOCKSPEED
-    # detect when no longer on a platform         
+    direction_counter += 1
+    if direction_counter >= 500:
+        direction_counter = 0
+        direction = random.randint(1, 3)
+
+    if supported_platform is not None:
+        block = supported_platform
+        horizontally_aligned = (
+            player_x + PLAYER_SIZE > block.left
+            and player_x < block.right
+        )
+        vertically_aligned = (
+            abs((player_y + PLAYER_SIZE) - block.top) <= 2.0
+        )
+        if not horizontally_aligned or not vertically_aligned:
+            supported_platform = None
+
+    if vertical_velocity >= 0 and supported_platform is None:
+        player_bottom = player_y + PLAYER_SIZE
+        player_rect = pygame.Rect(
+            round(player_x),
+            round(player_y),
+            PLAYER_SIZE,
+            PLAYER_SIZE,
+        )
+
+        for block in blocks:
+            if (
+                previous_bottom <= block.top + 2.0
+                and player_bottom >= block.top
+                and player_rect.right > block.left
+                and player_rect.left < block.right
+            ):
+                player_y = block.top - PLAYER_SIZE
+                vertical_velocity = 0.0
+                supported_platform = block
+                flight_energy = FLIGHT_ENERGY_FRAMES
+                break
+
+    window.fill(BLACK)
+    window.blit(background, (0, 0))
+    draw_text("Score: %s" % score, font, window, 10, 0)
+    draw_text("Top: %s" % top_score, small_font, window, 10, 50)
+
+    if "down" in pressed:
+        player_image = (
+            player_images["down_left_flipped"]
+            if "right" in pressed
+            else player_images["down_left"]
+        )
+    elif vertical_velocity < 0:
+        player_image = (
+            player_images["air_up_left_flipped"]
+            if "right" in pressed
+            else player_images["air_up_left"]
+        )
+    elif vertical_velocity > 0:
+        player_image = (
+            player_images["air_down_left_flipped"]
+            if "right" in pressed
+            else player_images["air_down_left"]
+        )
+    elif "left" in pressed:
+        player_image = player_images["left_right"]
+    elif "right" in pressed:
+        player_image = player_images["left_right_flipped"]
     else:
-        platform = False
-        MOVESPEED = 4
+        player_image = player_images["neutral_left"]
 
-    # draw the black background onto the surface
-    windowSurface.fill(BLACK)
-    windowSurface.blit(background, backgroundRect)
+    if "left" in pressed and "right" not in pressed:
+        pass
 
-    # Draw the score and top score.
-    drawText('Score: %s' % score, font, windowSurface, 10, 0)
+    window.blit(player_image, (round(player_x), round(player_y)))
 
-    # neutral sprite no inputs
-    playerImage = playerNo
-    if moveLeft:
-        playerImage = playerLR
-        playerNo = playerNoL
-        playerDown = playerDownL
-        playerUp = playerUpL
-        playerAirUp = playerAirUpL
-    if moveRight:
-        playerImage = pygame.transform.flip(playerLR, True, False)
-        playerNo = playerNoR
-        playerDown = playerDownR
-        playerUp = playerUpR
-        playerAirUp = playerAirUpR
-    if moveDown:
-        playerImage = playerDown
-    if moveUp:
-        playerImage = playerUp
-    if jumpTime == 0:
-        playerImage = playerAirUp
-
-    # draw the player onto the surface
-    windowSurface.blit(playerImage, player)
-
-    # draw the blocks one at a time
-    for i in range(len(blocks)):
-        # pygame.draw.rect(windowSurface, GREEN, blocks[i])
-        windowSurface.blit(platformImage, blocks[i])
+    for block in blocks:
+        window.blit(platform_image, block)
 
     pygame.display.update()
 
-    # lose condition: if the player has went out of bounds
-    if (player.right < 0) or (player.left > WINDOWWIDTH) or (player.top > WINDOWHEIGHT) or (player.bottom < 0):
+    player_rect = pygame.Rect(
+        round(player_x),
+        round(player_y),
+        PLAYER_SIZE,
+        PLAYER_SIZE,
+    )
+    if (
+        player_rect.right < 0
+        or player_rect.left > WINDOW_WIDTH
+        or player_rect.top > WINDOW_HEIGHT
+        or player_rect.bottom < 0
+    ):
+        top_score = max(top_score, score)
         break
 
     clock.tick(FPS)
 
-# Stop the game and show the "Game Over" screen.
 pygame.mixer.music.stop()
-
-drawText('GAME OVER', font, windowSurface, (WINDOWWIDTH / 3), (WINDOWHEIGHT / 3))
+window.fill(BLACK)
+window.blit(background, (0, 0))
+draw_text("GAME OVER", font, window, WINDOW_WIDTH // 3, WINDOW_HEIGHT // 3)
+draw_text(
+    "Score: %s  Top: %s" % (score, top_score),
+    small_font,
+    window,
+    WINDOW_WIDTH // 3,
+    WINDOW_HEIGHT // 3 + 60,
+)
 pygame.display.update()
-waitForPlayerToPressKey()
-# gameOverSound.stop()
+wait_for_key()

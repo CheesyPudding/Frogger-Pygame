@@ -11,4 +11,6 @@ Install Pygame:
 https://www.pygame.org/wiki/GettingStarted
 
 ## How to Play
-`arrow keys` `w/a/s/d`: move player
+`arrow keys` or `w/a/s/d`: move player
+
+Controller: left stick or D-pad to move; A/Cross to jump and fly.
